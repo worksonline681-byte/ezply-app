@@ -1,0 +1,74 @@
+name: Build Android
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - uses: actions/setup-java@v6
+        with: { distribution: temurin, java-version: 21 }
+      - uses: android-actions/setup-android@v4
+      - run: npm install
+      - run: npm run build
+      - name: Create Android project
+        run: |
+          [ -d android ] || npx cap add android
+          npx cap sync android
+          SRC=android/app/src/main
+          mkdir -p $SRC/java/com/digonto/ezply android/app/src/debug
+          cp native/*.java $SRC/java/com/digonto/ezply/
+          cp native/AndroidManifest.xml $SRC/AndroidManifest.xml
+          cp native/AndroidManifest.debug.xml android/app/src/debug/AndroidManifest.xml
+          node scripts/generate-icons.js
+          sed -i -E "s/versionCode( =)? [0-9]+/versionCode\1 ${{ github.run_number }}/" android/app/build.gradle
+      - name: Set up release signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          KS="$RUNNER_TEMP/release.jks"
+          if [ -n "$KEYSTORE_BASE64" ] && echo "$KEYSTORE_BASE64" | base64 -d > "$KS" \
+             && keytool -certreq -keystore "$KS" -alias "$KEY_ALIAS" -storepass:env KEYSTORE_PASSWORD -keypass:env KEY_PASSWORD > /dev/null; then
+            cat >> android/app/build.gradle <<'GRADLE'
+
+          android {
+              signingConfigs {
+                  release {
+                      storeFile = file(System.getenv("KEYSTORE_FILE"))
+                      storePassword = System.getenv("KEYSTORE_PASSWORD")
+                      keyAlias = System.getenv("KEY_ALIAS")
+                      keyPassword = System.getenv("KEY_PASSWORD")
+                  }
+              }
+              buildTypes { release { signingConfig = signingConfigs.release } }
+          }
+          GRADLE
+            echo "KEYSTORE_FILE=$KS" >> "$GITHUB_ENV"
+          else
+            echo "::warning::Signing secrets missing or wrong. The AAB will be UNSIGNED."
+          fi
+      - name: Build APK and AAB
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug bundleRelease --no-daemon
+      - name: Collect outputs
+        run: |
+          mkdir out
+          cp android/app/build/outputs/apk/debug/app-debug.apk out/EzPly-Debug.apk
+          cp android/app/build/outputs/bundle/release/app-release.aab out/EzPly-Release.aab
+      - uses: actions/upload-artifact@v7
+        with: { name: EzPly-Debug.apk, path: out/EzPly-Debug.apk }
+      - uses: actions/upload-artifact@v7
+        with: { name: EzPly-Release.aab, path: out/EzPly-Release.aab }
