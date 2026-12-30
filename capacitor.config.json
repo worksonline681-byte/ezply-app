@@ -1,0 +1,2 @@
+{ "appId": "com.digonto.ezply", "appName": "EzPly", "webDir": "dist", "backgroundColor": "#090C15",
+  "plugins": { "SystemBars": { "insetsHandling": "css", "style": "DARK" } } }
